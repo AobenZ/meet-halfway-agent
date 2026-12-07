@@ -1,6 +1,7 @@
 """Compare meeting areas using the two travelers' route estimates."""
 
 from collections.abc import Callable
+from typing import Literal
 
 from .models import Candidate, Comparison, Place, RouteEstimate, Traveler, TravelMode
 
@@ -46,6 +47,7 @@ def compare_candidates(
             longest = max(duration_a, duration_b)
             total = duration_a + duration_b
 
+        status: Literal["eligible", "over_limit", "no_route", "upstream_error"]
         if route_a.status == "no_route" or route_b.status == "no_route":
             status = "no_route"
         elif longest is None:

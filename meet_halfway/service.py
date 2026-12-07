@@ -1,9 +1,19 @@
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from .amap import AmapClient, AmapServiceError, PlaceResolutionError
-from .models import Candidate, Comparison, Place, Traveler, TravelMode
+from .models import (
+    Candidate,
+    Comparison,
+    Itinerary,
+    Place,
+    Traveler,
+    TravelMode,
+    VenueKind,
+)
 from .planner import compare_candidates
+from .planning import PlanOptions, VenueSearch, plan_itineraries
 
 
 @dataclass(frozen=True)
@@ -35,11 +45,79 @@ class ComparisonReport:
     unresolved: list[UnresolvedCandidate]
 
 
+@dataclass(frozen=True)
+class PlanReport:
+    comparison: ComparisonReport
+    plans: list[Itinerary]
+
+
 def compare_addresses(maps: AmapClient, request: ComparisonRequest) -> ComparisonReport:
     """Resolve the supplied points and compare both travelers' paths to them."""
+    traveler_a, traveler_b, candidates, unresolved, queried_at = _resolve_inputs(maps, request)
+    comparisons = compare_candidates(
+        traveler_a,
+        traveler_b,
+        candidates,
+        maps.route,
+        max_one_way_seconds=request.max_one_way_seconds,
+    )
+    return ComparisonReport(
+        queried_at=queried_at,
+        traveler_a=traveler_a,
+        traveler_b=traveler_b,
+        max_one_way_seconds=request.max_one_way_seconds,
+        comparisons=comparisons,
+        unresolved=unresolved,
+    )
+
+
+def plan_addresses(
+    maps: AmapClient, request: ComparisonRequest, options: PlanOptions
+) -> PlanReport:
+    """Compare meeting areas, then verify restaurant and activity itineraries."""
+    traveler_a, traveler_b, candidates, unresolved, queried_at = _resolve_inputs(
+        maps, request, fixed=options.fixed
+    )
+    comparisons = compare_candidates(
+        traveler_a,
+        traveler_b,
+        candidates,
+        maps.route,
+        max_one_way_seconds=request.max_one_way_seconds,
+    )
+    comparison = ComparisonReport(
+        queried_at=queried_at,
+        traveler_a=traveler_a,
+        traveler_b=traveler_b,
+        max_one_way_seconds=request.max_one_way_seconds,
+        comparisons=comparisons,
+        unresolved=unresolved,
+    )
+    plans = plan_itineraries(
+        traveler_a,
+        traveler_b,
+        comparisons,
+        options=options,
+        search_venues=_venue_search(maps),
+        route=maps.route,
+        walk=maps.walk,
+        max_one_way_seconds=request.max_one_way_seconds,
+    )
+    return PlanReport(comparison, plans)
+
+
+def _resolve_inputs(
+    maps: AmapClient, request: ComparisonRequest, *, fixed: bool = False
+) -> tuple[Traveler, Traveler, list[Candidate], list[UnresolvedCandidate], str]:
     addresses = dict.fromkeys(request.candidates, False)
     if request.preferred:
         addresses[request.preferred] = True
+    if fixed:
+        if not request.preferred:
+            raise ValueError("固定会合点需要提供一个自选地点。")
+        if request.candidates:
+            raise ValueError("固定会合点时不接受其他候选地点。")
+        addresses = {request.preferred: True}
     if not addresses:
         raise ValueError("请至少提供一个候选会合点。")
     if request.max_one_way_seconds is not None and request.max_one_way_seconds < 0:
@@ -71,18 +149,18 @@ def compare_addresses(maps: AmapClient, request: ComparisonRequest) -> Compariso
     traveler_a = Traveler(origin_a, request.mode_a)
     traveler_b = Traveler(origin_b, request.mode_b)
     queried_at = datetime.now(timezone.utc).isoformat()
-    comparisons = compare_candidates(
-        traveler_a,
-        traveler_b,
-        candidates,
-        maps.route,
-        max_one_way_seconds=request.max_one_way_seconds,
-    )
-    return ComparisonReport(
-        queried_at=queried_at,
-        traveler_a=traveler_a,
-        traveler_b=traveler_b,
-        max_one_way_seconds=request.max_one_way_seconds,
-        comparisons=comparisons,
-        unresolved=unresolved,
-    )
+    return traveler_a, traveler_b, candidates, unresolved, queried_at
+
+
+def _venue_search(
+    maps: AmapClient,
+) -> Callable[[Place, VenueKind, str | None], VenueSearch]:
+    def search(center: Place, kind: VenueKind, keywords: str | None) -> VenueSearch:
+        radius = 1000 if kind == "restaurant" else 1500
+        try:
+            venues = maps.search_places(center, kind=kind, keywords=keywords, radius=radius)
+        except AmapServiceError as error:
+            return VenueSearch(error=str(error))
+        return VenueSearch(tuple(venues))
+
+    return search
