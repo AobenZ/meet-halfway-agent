@@ -1,5 +1,6 @@
 """Build dining and activity plans around verified meeting areas."""
 
+import hashlib
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -21,7 +22,7 @@ DINING_MINUTES = 70
 ACTIVITY_MINUTES = 90
 DEFAULT_MAX_AREAS = 2
 RESTAURANT_CANDIDATES = 3
-ACTIVITY_CANDIDATES = 3
+ACTIVITY_CANDIDATES = 5
 
 
 @dataclass(frozen=True)
@@ -163,8 +164,17 @@ def _plan_area(
         if not activities and not activity_result.error:
             pending.append("未找到符合偏好的活动，饭后安排待确认。")
         if activities:
+            remaining_budget = None
+            if options.budget_yuan is not None and restaurant.cost_yuan is not None:
+                remaining_budget = options.budget_yuan - restaurant.cost_yuan
             activity, walk_to_activity = _choose_walkable(
-                restaurant.as_place(), activities, walk, "活动场所", pending, fallback=False
+                restaurant.as_place(),
+                activities,
+                walk,
+                "活动场所",
+                pending,
+                fallback=False,
+                cost_limit=remaining_budget,
             )
     else:
         pending.append("未找到餐厅，暂无法安排饭后活动。")
@@ -264,6 +274,7 @@ def _plan_area(
         total_seconds=total_seconds,
         over_limit_a_seconds=over_limit_a,
         over_limit_b_seconds=over_limit_b,
+        plan_id=_plan_id(comparison, restaurant, activity),
         pending=tuple(pending),
         issues=tuple(issues),
     )
@@ -307,20 +318,37 @@ def _choose_walkable(
     pending: list[str],
     *,
     fallback: bool,
+    cost_limit: float | None = None,
 ) -> tuple[Venue | None, RouteEstimate | None]:
-    best_venue: Venue | None = None
-    best_walk: RouteEstimate | None = None
-    for venue in venues:
+    ranked = []
+    for index, venue in enumerate(venues):
         estimate = walk(center, venue.as_place())
         if estimate.status != "ok":
             continue
-        if best_walk is None or (estimate.duration_seconds or 0) < (best_walk.duration_seconds or 0):
-            best_venue, best_walk = venue, estimate
+        ranked.append((_walk_rank(venue, estimate, cost_limit, index), venue, estimate))
 
-    if best_venue is None:
+    if not ranked:
         pending.append(f"到{label}的步行路线暂不可用，时间安排待确认。")
         return (venues[0], None) if fallback else (None, None)
-    return best_venue, best_walk
+
+    ranked.sort(key=lambda item: item[0])
+    _, venue, estimate = ranked[0]
+    return venue, estimate
+
+
+def _walk_rank(
+    venue: Venue,
+    estimate: RouteEstimate,
+    cost_limit: float | None,
+    index: int,
+) -> tuple[int, float, float, int]:
+    seconds = estimate.duration_seconds or 0
+    cost = venue.cost_yuan
+    if cost_limit is None:
+        return (0, float(seconds), cost if cost is not None else float("inf"), index)
+    if cost is not None and cost <= cost_limit:
+        return (0, float(seconds), cost, index)
+    return (1, cost if cost is not None else float("inf"), float(seconds), index)
 
 
 def _append_route_issues(
@@ -332,6 +360,20 @@ def _append_route_issues(
         elif estimate.status == "upstream_error":
             message = estimate.message or "地图查询暂不可用"
             issues.append(f"{label} 路线查询暂不可用：{message}")
+
+
+def _plan_id(
+    comparison: Comparison, restaurant: Venue | None, activity: Venue | None
+) -> str:
+    place = comparison.candidate.place
+    parts = [
+        place.name,
+        f"{place.longitude:.6f},{place.latitude:.6f}",
+        restaurant.poi_id if restaurant is not None else "",
+        activity.poi_id if activity is not None else "",
+    ]
+    digest = hashlib.sha1("|".join(parts).encode("utf-8")).hexdigest()
+    return f"plan-{digest[:12]}"
 
 
 def _seconds_over_limit(duration: int | None, limit: int | None) -> int | None:

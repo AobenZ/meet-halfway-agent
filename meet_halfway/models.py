@@ -3,7 +3,7 @@ from datetime import datetime
 from typing import Literal
 
 
-TravelMode = Literal["transit", "driving"]
+TravelMode = Literal["transit", "driving", "taxi", "walking", "bicycling"]
 VenueKind = Literal["restaurant", "activity"]
 PlanStatus = Literal[
     "ok",
@@ -26,10 +26,22 @@ class Place:
 
 
 @dataclass(frozen=True)
+class PlaceSuggestion:
+    suggestion_id: str
+    name: str
+    district: str
+    address: str
+    longitude: float
+    latitude: float
+    typecode: str
+
+
+@dataclass(frozen=True)
 class RouteEstimate:
     status: Literal["ok", "no_route", "upstream_error"]
     duration_seconds: int | None = None
     message: str | None = None
+    distance_meters: int | None = None
 
 
 @dataclass(frozen=True)
@@ -97,5 +109,34 @@ class Itinerary:
     total_seconds: int | None
     over_limit_a_seconds: int | None
     over_limit_b_seconds: int | None
+    plan_id: str
     pending: tuple[str, ...] = ()
     issues: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class ShopRecommendation:
+    """A restaurant with both travelers' route estimates to it."""
+
+    venue: Venue
+    route_a: RouteEstimate
+    route_b: RouteEstimate
+    status: Literal["eligible", "over_limit", "no_route", "upstream_error"]
+    longest_seconds: int | None
+    sum_seconds: int | None
+    difference_seconds: int | None
+    over_limit_a_seconds: int | None
+    over_limit_b_seconds: int | None
+    straight_line_a_meters: int | None
+    straight_line_b_meters: int | None
+
+
+@dataclass(frozen=True)
+class RecommendationReport:
+    queried_at: str
+    traveler_a: Traveler
+    traveler_b: Traveler
+    max_one_way_seconds: int | None
+    shops: list[ShopRecommendation]
+    warnings: list[str]
+    search_centers: list[Place]

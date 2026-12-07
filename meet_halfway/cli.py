@@ -17,7 +17,13 @@ from .service import (
 )
 
 
-MODE_LABELS = {"transit": "公共交通", "driving": "驾车"}
+MODE_LABELS = {
+    "transit": "公共交通",
+    "driving": "驾车",
+    "taxi": "打车",
+    "bicycling": "骑行",
+    "walking": "步行",
+}
 COMPARISON_LABELS = {
     "eligible": "符合当前条件",
     "over_limit": "超出单程上限",

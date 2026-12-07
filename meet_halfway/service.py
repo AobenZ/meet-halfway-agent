@@ -2,7 +2,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
-from .amap import AmapClient, AmapServiceError, PlaceResolutionError
+from .amap import MapsClient, AmapServiceError, PlaceResolutionError
 from .models import (
     Candidate,
     Comparison,
@@ -51,7 +51,7 @@ class PlanReport:
     plans: list[Itinerary]
 
 
-def compare_addresses(maps: AmapClient, request: ComparisonRequest) -> ComparisonReport:
+def compare_addresses(maps: MapsClient, request: ComparisonRequest) -> ComparisonReport:
     """Resolve the supplied points and compare both travelers' paths to them."""
     traveler_a, traveler_b, candidates, unresolved, queried_at = _resolve_inputs(maps, request)
     comparisons = compare_candidates(
@@ -72,7 +72,7 @@ def compare_addresses(maps: AmapClient, request: ComparisonRequest) -> Compariso
 
 
 def plan_addresses(
-    maps: AmapClient, request: ComparisonRequest, options: PlanOptions
+    maps: MapsClient, request: ComparisonRequest, options: PlanOptions
 ) -> PlanReport:
     """Compare meeting areas, then verify restaurant and activity itineraries."""
     traveler_a, traveler_b, candidates, unresolved, queried_at = _resolve_inputs(
@@ -107,7 +107,7 @@ def plan_addresses(
 
 
 def _resolve_inputs(
-    maps: AmapClient, request: ComparisonRequest, *, fixed: bool = False
+    maps: MapsClient, request: ComparisonRequest, *, fixed: bool = False
 ) -> tuple[Traveler, Traveler, list[Candidate], list[UnresolvedCandidate], str]:
     addresses = dict.fromkeys(request.candidates, False)
     if request.preferred:
@@ -153,7 +153,7 @@ def _resolve_inputs(
 
 
 def _venue_search(
-    maps: AmapClient,
+    maps: MapsClient,
 ) -> Callable[[Place, VenueKind, str | None], VenueSearch]:
     def search(center: Place, kind: VenueKind, keywords: str | None) -> VenueSearch:
         radius = 1000 if kind == "restaurant" else 1500

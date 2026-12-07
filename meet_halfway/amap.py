@@ -4,11 +4,19 @@ import json
 import math
 import re
 from http.client import HTTPException
+from typing import Protocol
 from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import urlopen
 
-from .models import Place, RouteEstimate, TravelMode, Venue, VenueKind
+from .models import (
+    Place,
+    PlaceSuggestion,
+    RouteEstimate,
+    TravelMode,
+    Venue,
+    VenueKind,
+)
 
 
 _BASE_URL = "https://restapi.amap.com"
@@ -27,6 +35,32 @@ class PlaceResolutionError(ValueError):
 
 class AmapServiceError(RuntimeError):
     """AMap could not serve the request or sent an invalid response."""
+
+
+class MapsClient(Protocol):
+    """The map operations used by the comparison and planning services."""
+
+    def resolve_place(self, address: str, city: str) -> Place: ...
+
+    def suggest_places(
+        self, query: str, city: str, *, limit: int = 8
+    ) -> list[PlaceSuggestion]: ...
+
+    def route(
+        self, origin: Place, destination: Place, mode: TravelMode
+    ) -> RouteEstimate: ...
+
+    def walk(self, origin: Place, destination: Place) -> RouteEstimate: ...
+
+    def search_places(
+        self,
+        center: Place,
+        *,
+        kind: VenueKind,
+        keywords: str | None = None,
+        radius: int = 1000,
+        limit: int = 8,
+    ) -> list[Venue]: ...
 
 
 class AmapClient:
@@ -88,9 +122,46 @@ class AmapClient:
             city_code=city_code,
         )
 
+    def suggest_places(
+        self, query: str, city: str, *, limit: int = 8
+    ) -> list[PlaceSuggestion]:
+        """Return map-backed place suggestions for an origin field."""
+        query, city = query.strip(), city.strip()
+        if not query or not city:
+            return []
+        if not 1 <= limit <= 20:
+            raise ValueError("地点提示数量应在 1 到 20 之间。")
+
+        payload = self._get_json(
+            "/v3/assistant/inputtips",
+            {
+                "keywords": query,
+                "city": city,
+                "citylimit": "true",
+                "datatype": "poi",
+            },
+        )
+        if str(payload.get("status")) != "1":
+            raise _service_error(payload)
+
+        tips = payload.get("tips")
+        if tips is None or tips == []:
+            return []
+        if not isinstance(tips, list) or not all(isinstance(item, dict) for item in tips):
+            raise AmapServiceError("高德返回的地点提示格式异常。")
+
+        suggestions = []
+        for item in tips:
+            suggestion = _suggestion(item)
+            if suggestion is not None:
+                suggestions.append(suggestion)
+            if len(suggestions) >= limit:
+                break
+        return suggestions
+
     def route(self, origin: Place, destination: Place, mode: TravelMode) -> RouteEstimate:
-        if mode not in {"transit", "driving"}:
-            raise ValueError("交通方式应为 transit 或 driving。")
+        if mode not in {"transit", "driving", "taxi", "walking", "bicycling"}:
+            raise ValueError("交通方式应为 transit、driving、taxi、walking 或 bicycling。")
         params = {
             "origin": _coordinates(origin),
             "destination": _coordinates(destination),
@@ -101,7 +172,15 @@ class AmapClient:
         if mode == "transit":
             params.update(city1=origin.city_code, city2=destination.city_code)
             return self._direction("/v5/direction/transit/integrated", params, "transits")
-        return self._direction("/v5/direction/driving", params, "paths")
+        if mode in {"driving", "taxi"}:
+            return self._direction("/v5/direction/driving", params, "paths")
+        if mode == "walking":
+            return self._direction(
+                "/v5/direction/walking", params, "paths", allow_plain_duration=True
+            )
+        return self._direction(
+            "/v5/direction/bicycling", params, "paths", allow_plain_duration=True
+        )
 
     def walk(self, origin: Place, destination: Place) -> RouteEstimate:
         params = {
@@ -186,17 +265,22 @@ class AmapClient:
             if not isinstance(alternatives, list):
                 raise AmapServiceError("高德返回的路线结果格式异常。")
 
-            durations = [
-                duration
-                for item in alternatives
-                if (
-                    duration := _duration(item, allow_plain=allow_plain_duration)
-                )
-                is not None
-            ]
-            if not durations:
+            choices = []
+            for item in alternatives:
+                duration = _duration(item, allow_plain=allow_plain_duration)
+                if duration is not None:
+                    choices.append((duration, _distance(item)))
+            if not choices:
                 raise AmapServiceError("高德返回的路线缺少有效耗时。")
-            return RouteEstimate(status="ok", duration_seconds=min(durations))
+
+            duration, distance = min(choices, key=lambda choice: choice[0])
+            if distance is None and isinstance(route, dict):
+                distance = _distance(route)
+            return RouteEstimate(
+                status="ok",
+                duration_seconds=duration,
+                distance_meters=distance,
+            )
         except AmapServiceError as error:
             return RouteEstimate(status="upstream_error", message=str(error))
 
@@ -256,6 +340,42 @@ def _duration(item: object, *, allow_plain: bool = False) -> int | None:
         except ValueError:
             return None
     return None
+
+
+def _distance(item: object) -> int | None:
+    value = item.get("distance") if isinstance(item, dict) else None
+    if type(value) is int and value >= 0:
+        return value
+    if isinstance(value, str) and value.isascii() and value.isdecimal():
+        try:
+            return int(value)
+        except ValueError:
+            return None
+    return None
+
+
+def _suggestion(item: dict) -> PlaceSuggestion | None:
+    name = _text(item.get("name"))
+    location = _text(item.get("location"))
+    if not name or not location:
+        return None
+    try:
+        longitude, latitude = map(float, location.split(","))
+    except ValueError:
+        return None
+    if not -180 <= longitude <= 180 or not -90 <= latitude <= 90:
+        return None
+
+    district = _text(item.get("district"))
+    return PlaceSuggestion(
+        suggestion_id=_text(item.get("id")) or f"{name}@{longitude:.6f},{latitude:.6f}",
+        name=name,
+        district=district,
+        address=_text(item.get("address")) or district,
+        longitude=longitude,
+        latitude=latitude,
+        typecode=_text(item.get("typecode")),
+    )
 
 
 def _venue(item: dict, city_code: str, kind: VenueKind) -> Venue | None:

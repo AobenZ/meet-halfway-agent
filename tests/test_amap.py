@@ -255,3 +255,78 @@ class AmapClientTests(unittest.TestCase):
         self.respond({"status": "1", "count": "0", "route": {"paths": []}})
 
         self.assertEqual(self.client.walk(self.origin, self.destination).status, "no_route")
+
+    def test_suggests_places_and_skips_tips_without_coordinates(self) -> None:
+        self.respond({
+            "status": "1",
+            "count": "2",
+            "tips": [
+                {
+                    "id": "B0FF1",
+                    "name": "上海科技馆",
+                    "district": "上海市浦东新区",
+                    "address": "世纪大道2000号",
+                    "location": "121.541530,31.221045",
+                    "typecode": "110000",
+                },
+                {
+                    "id": [],
+                    "name": "公交线路",
+                    "district": [],
+                    "address": [],
+                    "location": [],
+                    "typecode": [],
+                },
+            ],
+        })
+
+        suggestions = self.client.suggest_places("上海科技馆", "上海")
+
+        self.assertEqual(len(suggestions), 1)
+        suggestion = suggestions[0]
+        self.assertEqual(suggestion.name, "上海科技馆")
+        self.assertEqual(suggestion.district, "上海市浦东新区")
+        self.assertEqual((suggestion.longitude, suggestion.latitude), (121.54153, 31.221045))
+        self.assert_last_request(
+            "/v3/assistant/inputtips",
+            keywords="上海科技馆",
+            city="上海",
+            citylimit="true",
+            datatype="poi",
+        )
+
+    def test_routes_extended_transport_modes(self) -> None:
+        coordinates = {
+            "origin": "121.541530,31.221045",
+            "destination": "121.475600,31.232100",
+            "show_fields": "cost",
+        }
+        self.respond({"status": "1", "route": {"paths": [{"duration": "600", "distance": "800"}]}})
+
+        walking = self.client.route(self.origin, self.destination, "walking")
+
+        self.assertEqual(
+            (walking.status, walking.duration_seconds, walking.distance_meters),
+            ("ok", 600, 800),
+        )
+        self.assert_last_request("/v5/direction/walking", **coordinates)
+
+        self.respond({"status": "1", "route": {"paths": [{"cost": {"duration": "420"}, "distance": "1200"}]}})
+
+        bicycling = self.client.route(self.origin, self.destination, "bicycling")
+
+        self.assertEqual(
+            (bicycling.status, bicycling.duration_seconds, bicycling.distance_meters),
+            ("ok", 420, 1200),
+        )
+        self.assert_last_request("/v5/direction/bicycling", **coordinates)
+
+        self.respond({"status": "1", "route": {"paths": [{"cost": {"duration": "900"}, "distance": "5000"}]}})
+
+        taxi = self.client.route(self.origin, self.destination, "taxi")
+
+        self.assertEqual(
+            (taxi.status, taxi.duration_seconds, taxi.distance_meters),
+            ("ok", 900, 5000),
+        )
+        self.assert_last_request("/v5/direction/driving", **coordinates)

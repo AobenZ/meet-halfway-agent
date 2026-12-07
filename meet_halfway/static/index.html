@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>会合点 · 双人见面餐厅推荐</title>
+  <link rel="stylesheet" href="/static/style.css?v=4">
+</head>
+<body>
+  <header class="hero">
+    <div>
+      <p class="eyebrow">MEET HALFWAY</p>
+      <h1>会合点</h1>
+      <p class="subtitle">输入两个人的位置，看看哪些店对双方都方便。</p>
+    </div>
+    <span id="resultBadge" class="badge hidden"></span>
+  </header>
+
+  <main>
+    <section class="panel form-panel">
+      <div class="section-head">
+        <h2>起点与偏好</h2>
+        <span class="muted">距离为路线距离；地图未返回时显示直线距离</span>
+      </div>
+      <form id="recommendForm">
+        <div class="grid three">
+          <label>城市
+            <input name="city" value="上海" autocomplete="off" required>
+          </label>
+          <label>想找什么店
+            <input name="dining" placeholder="火锅 / 日料 / 咖啡，可留空" autocomplete="off">
+          </label>
+          <label>单程上限（分钟，可选）
+            <input name="max_one_way_minutes" type="number" min="0" step="1" placeholder="不限">
+          </label>
+        </div>
+
+        <div class="grid two">
+          <fieldset class="traveler">
+            <legend>A 的位置</legend>
+            <label>出发地点
+              <div class="suggest-wrap">
+                <input name="origin_a" id="originA" placeholder="输入地点，选择地图建议" autocomplete="off" required>
+                <div class="suggestions hidden" id="originASuggestions" role="listbox"></div>
+              </div>
+              <span class="field-hint">输入后会从地图联想地点</span>
+            </label>
+            <label>交通方式
+              <select name="mode_a">
+                <option value="transit">公共交通（公交/地铁）</option>
+                <option value="driving">驾车</option>
+                <option value="taxi">打车（按驾车估时）</option>
+                <option value="bicycling">骑行</option>
+                <option value="walking">步行</option>
+              </select>
+            </label>
+          </fieldset>
+          <fieldset class="traveler">
+            <legend>B 的位置</legend>
+            <label>出发地点
+              <div class="suggest-wrap">
+                <input name="origin_b" id="originB" placeholder="输入地点，选择地图建议" autocomplete="off" required>
+                <div class="suggestions hidden" id="originBSuggestions" role="listbox"></div>
+              </div>
+              <span class="field-hint">输入后会从地图联想地点</span>
+            </label>
+            <label>交通方式
+              <select name="mode_b">
+                <option value="transit">公共交通（公交/地铁）</option>
+                <option value="driving" selected>驾车</option>
+                <option value="taxi">打车（按驾车估时）</option>
+                <option value="bicycling">骑行</option>
+                <option value="walking">步行</option>
+              </select>
+            </label>
+          </fieldset>
+        </div>
+        <p class="field-hint mode-hint">打车按驾车路线和用时估算；骑行、步行使用高德对应路线。</p>
+
+        <div class="grid two">
+          <label>推荐数量
+            <select name="max_shops">
+              <option value="10">10 家</option>
+              <option value="20" selected>20 家</option>
+              <option value="30">30 家</option>
+            </select>
+          </label>
+          <label>每个搜索中心的半径
+            <select name="radius_meters">
+              <option value="1000">1 公里</option>
+              <option value="2000" selected>2 公里</option>
+              <option value="3000">3 公里</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="actions">
+          <button type="submit" class="primary" id="recommendButton">推荐餐厅</button>
+          <span id="formStatus" class="status" role="status"></span>
+        </div>
+      </form>
+    </section>
+
+    <section id="results" class="hidden">
+      <section class="panel">
+        <div class="section-head">
+          <h2>推荐店铺</h2>
+          <div id="sortControls" class="sort-controls" role="group" aria-label="排序方式"></div>
+        </div>
+        <p id="sortHint" class="sort-hint"></p>
+        <p id="summary" class="summary"></p>
+        <div id="warnings" class="warnings hidden"></div>
+        <div id="shops" class="shop-list"></div>
+      </section>
+    </section>
+  </main>
+
+  <footer>路线为查询时估时 · 餐厅信息以高德地图返回为准 · 距离优先使用路线距离</footer>
+  <script src="/static/app.js?v=4"></script>
+</body>
+</html>

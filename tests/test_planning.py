@@ -229,6 +229,51 @@ class PlanItinerariesTests(unittest.TestCase):
             ["近的商圈", "远的商圈"],
         )
 
+    def test_prefers_an_activity_within_the_remaining_budget(self) -> None:
+        restaurant = venue("餐厅", "restaurant", cost=90)
+        cheap = venue("便宜活动", "activity", cost=40)
+        expensive = venue("昂贵活动", "activity", cost=200)
+
+        def search(center, kind, keywords):
+            return VenueSearch((restaurant,) if kind == "restaurant" else (expensive, cheap))
+
+        def walk(origin, destination):
+            return RouteEstimate("ok", 300 if destination.name == "昂贵活动" else 600)
+
+        plan = self.plan(
+            [comparison("商圈")],
+            search=search,
+            walk=walk,
+            budget_yuan=150,
+        )[0]
+
+        self.assertEqual(plan.activity.name, "便宜活动")
+        self.assertEqual(plan.total_cost_yuan, 130)
+        self.assertEqual(plan.status, "ok")
+
+    def test_picks_the_cheapest_activity_when_none_fit_the_budget(self) -> None:
+        restaurant = venue("餐厅", "restaurant", cost=90)
+        cheaper = venue("较便宜活动", "activity", cost=200)
+        expensive = venue("昂贵活动", "activity", cost=250)
+
+        def search(center, kind, keywords):
+            return VenueSearch((restaurant,) if kind == "restaurant" else (expensive, cheaper))
+
+        def walk(origin, destination):
+            return RouteEstimate("ok", 300 if destination.name == "昂贵活动" else 900)
+
+        plan = self.plan(
+            [comparison("商圈")],
+            search=search,
+            walk=walk,
+            budget_yuan=150,
+        )[0]
+
+        self.assertEqual(plan.activity.name, "较便宜活动")
+        self.assertEqual(plan.total_cost_yuan, 290)
+        self.assertEqual(plan.status, "over_budget")
+        self.assertIn("超出预算 140 元", "\n".join(plan.issues))
+
     def test_excludes_activity_when_no_walking_route_is_available(self) -> None:
         restaurant = venue("餐厅", "restaurant")
         activity = venue("活动", "activity")
