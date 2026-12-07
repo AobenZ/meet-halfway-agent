@@ -1,0 +1,193 @@
+"""Resolve places and estimate travel time with the AMap Web Service."""
+
+import json
+import math
+import re
+from http.client import HTTPException
+from urllib.error import HTTPError
+from urllib.parse import urlencode
+from urllib.request import urlopen
+
+from .models import Place, RouteEstimate, TravelMode
+
+
+_BASE_URL = "https://restapi.amap.com"
+_MUNICIPALITIES = {"北京市", "上海市", "天津市", "重庆市"}
+_BROAD_LEVELS = {"国家", "省", "市", "区县", "开发区", "乡镇", "村庄"}
+_NO_ROUTE_CODES = {"20801", "20802", "20803"}
+_KEY_ERROR_CODES = {"10001", "10002", "10005", "10006", "10007", "10008", "10009", "10012"}
+_LIMIT_ERROR_CODES = {"10003", "10004", "10014", "10019", "10020", "10021", "10022", "10023", "40000"}
+
+
+class PlaceResolutionError(ValueError):
+    """A query did not identify one usable place in the requested city."""
+
+
+class AmapServiceError(RuntimeError):
+    """AMap could not serve the request or sent an invalid response."""
+
+
+class AmapClient:
+    def __init__(self, api_key: str, *, timeout: float = 10) -> None:
+        self._api_key = api_key.strip()
+        if not self._api_key:
+            raise ValueError("请配置高德 Web 服务 API Key。")
+        if not math.isfinite(timeout) or timeout <= 0:
+            raise ValueError("高德请求超时时间必须为正数。")
+        self._timeout = timeout
+
+    def resolve_place(self, address: str, city: str) -> Place:
+        address, city = address.strip(), city.strip()
+        if not address or not city:
+            raise PlaceResolutionError("请填写城市与具体地址，可使用公开地标或地铁站。")
+
+        payload = self._get_json("/v3/geocode/geo", {"address": address, "city": city})
+        if str(payload.get("status")) != "1":
+            raise _service_error(payload)
+
+        geocodes = payload.get("geocodes")
+        count = str(payload.get("count", ""))
+        if (geocodes == [] and count in {"", "0"}) or (geocodes is None and count == "0"):
+            raise PlaceResolutionError("未找到地址，请检查城市并补充区名、门牌号或地标全名。")
+        if (
+            not isinstance(geocodes, list)
+            or not geocodes
+            or not all(isinstance(item, dict) for item in geocodes)
+        ):
+            raise AmapServiceError("高德返回的地理编码结果格式异常。")
+
+        in_city = [item for item in geocodes if _matches_city(item, city)]
+        if not in_city:
+            raise PlaceResolutionError("结果未匹配所选城市，请核对城市并填写更具体的地址。")
+
+        precise = [item for item in in_city if _text(item.get("level")) not in _BROAD_LEVELS]
+        if not precise:
+            raise PlaceResolutionError("地址只匹配到较大的行政区域，请补充门牌号、地标或地铁站。")
+        if len(precise) > 1:
+            raise PlaceResolutionError("同城匹配到多个地点，请补充区名、门牌号或地铁出口。")
+
+        match = precise[0]
+        city_code = _text(match.get("citycode"))
+        location = _text(match.get("location"))
+        try:
+            longitude, latitude = map(float, location.split(","))
+        except ValueError:
+            raise PlaceResolutionError("该地点缺少有效坐标，请更换具体地址或公开地标。") from None
+        if not -180 <= longitude <= 180 or not -90 <= latitude <= 90:
+            raise PlaceResolutionError("该地点的坐标超出有效范围，请更换具体地址或公开地标。")
+        if not re.fullmatch(r"[0-9]{3,4}", city_code):
+            raise PlaceResolutionError("该地点缺少有效城市编码，请使用城市内的明确地址或公开地标。")
+
+        return Place(
+            name=address,
+            address=_text(match.get("formatted_address")) or address,
+            longitude=longitude,
+            latitude=latitude,
+            city_code=city_code,
+        )
+
+    def route(self, origin: Place, destination: Place, mode: TravelMode) -> RouteEstimate:
+        params = {
+            "origin": _coordinates(origin),
+            "destination": _coordinates(destination),
+            "show_fields": "cost",
+        }
+        if mode == "transit":
+            endpoint = "/v5/direction/transit/integrated"
+            alternatives_field = "transits"
+            params.update(city1=origin.city_code, city2=destination.city_code)
+        elif mode == "driving":
+            endpoint = "/v5/direction/driving"
+            alternatives_field = "paths"
+        else:
+            raise ValueError("交通方式应为 transit 或 driving。")
+
+        if origin.city_code == destination.city_code and params["origin"] == params["destination"]:
+            return RouteEstimate(status="ok", duration_seconds=0)
+
+        try:
+            payload = self._get_json(endpoint, params)
+            if str(payload.get("status")) != "1":
+                if str(payload.get("infocode")) in _NO_ROUTE_CODES:
+                    return RouteEstimate(status="no_route", message="高德未找到适用路线，可更换候选地点。")
+                raise _service_error(payload)
+
+            route = payload.get("route")
+            if not isinstance(route, dict) and route is not None and route != []:
+                raise AmapServiceError("高德返回的路线结果格式异常。")
+            alternatives = route.get(alternatives_field) if isinstance(route, dict) else None
+            count = str(payload.get("count", ""))
+            if (alternatives == [] and count in {"", "0"}) or (alternatives is None and count == "0"):
+                return RouteEstimate(status="no_route", message="高德未返回该交通方式的路线。")
+            if not isinstance(alternatives, list):
+                raise AmapServiceError("高德返回的路线结果格式异常。")
+
+            durations = [duration for item in alternatives if (duration := _duration(item)) is not None]
+            if not durations:
+                raise AmapServiceError("高德返回的路线缺少有效耗时。")
+            return RouteEstimate(status="ok", duration_seconds=min(durations))
+        except AmapServiceError as error:
+            return RouteEstimate(status="upstream_error", message=str(error))
+
+    def _get_json(self, endpoint: str, params: dict[str, str]) -> dict:
+        query = urlencode(params | {"key": self._api_key, "output": "json"})
+        try:
+            with urlopen(f"{_BASE_URL}{endpoint}?{query}", timeout=self._timeout) as response:
+                payload = json.load(response)
+        except HTTPError as error:
+            status = error.code
+            error.close()
+            raise AmapServiceError(f"高德 HTTP 请求失败（状态码 {status}），请核对配置或稍后重试。") from None
+        except (OSError, HTTPException):
+            raise AmapServiceError("高德连接失败或超时，请检查网络后重试。") from None
+        except ValueError:
+            raise AmapServiceError("高德返回了无法读取的 JSON。") from None
+
+        if not isinstance(payload, dict):
+            raise AmapServiceError("高德响应格式异常。")
+        return payload
+
+
+def _matches_city(item: dict, city: str) -> bool:
+    city_name = _text(item.get("city"))
+    province = _text(item.get("province"))
+    if not city_name and province in _MUNICIPALITIES:
+        city_name = province
+    if re.fullmatch(r"[0-9]{3,4}", city):
+        return city == _text(item.get("citycode"))
+    if re.fullmatch(r"[0-9]{6}", city):
+        adcode = _text(item.get("adcode"))
+        if city.endswith("0000"):
+            return city_name in _MUNICIPALITIES and adcode.startswith(city[:2])
+        return adcode.startswith(city[:4]) if city.endswith("00") else adcode == city
+    return city.removesuffix("市") == city_name.removesuffix("市")
+
+
+def _text(value: object) -> str:
+    return value.strip() if isinstance(value, str) else ""
+
+
+def _coordinates(place: Place) -> str:
+    return f"{place.longitude:.6f},{place.latitude:.6f}"
+
+
+def _duration(item: object) -> int | None:
+    cost = item.get("cost") if isinstance(item, dict) else None
+    value = cost.get("duration") if isinstance(cost, dict) else None
+    if type(value) is int and value >= 0:
+        return value
+    if isinstance(value, str) and value.isascii() and value.isdecimal():
+        try:
+            return int(value)
+        except ValueError:
+            return None
+    return None
+
+
+def _service_error(payload: dict) -> AmapServiceError:
+    code = str(payload.get("infocode"))
+    if code in _KEY_ERROR_CODES:
+        return AmapServiceError("高德鉴权失败，请核对 Web 服务 Key 和访问限制。")
+    if code in _LIMIT_ERROR_CODES:
+        return AmapServiceError("高德请求达到限额，请检查服务配额或稍后重试。")
+    return AmapServiceError("高德未能完成查询，请核对服务配置或稍后重试。")
