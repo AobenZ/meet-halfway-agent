@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>会合点 · 双人见面餐厅推荐</title>
-  <link rel="stylesheet" href="/static/style.css?v=4">
+  <link rel="stylesheet" href="/static/style.css?v=9">
 </head>
 <body>
   <header class="hero">
@@ -13,7 +13,13 @@
       <h1>会合点</h1>
       <p class="subtitle">输入两个人的位置，看看哪些店对双方都方便。</p>
     </div>
-    <span id="resultBadge" class="badge hidden"></span>
+    <div class="hero-side">
+      <nav class="page-nav" aria-label="页面切换">
+        <a class="nav-link" href="/">完整方案</a>
+        <a class="nav-link active" href="/recommend">店铺推荐</a>
+      </nav>
+      <span id="resultBadge" class="badge hidden"></span>
+    </div>
   </header>
 
   <main>
@@ -25,7 +31,11 @@
       <form id="recommendForm">
         <div class="grid three">
           <label>城市
-            <input name="city" value="上海" autocomplete="off" required>
+            <div class="city-row">
+              <input name="city" id="cityInput" value="上海" autocomplete="off" required>
+              <button type="button" id="detectCityButton" class="ghost small">定位</button>
+            </div>
+            <span id="cityStatus" class="field-hint">正在尝试根据定位选择城市…</span>
           </label>
           <label>想找什么店
             <input name="dining" placeholder="火锅 / 日料 / 咖啡，可留空" autocomplete="off">
@@ -94,6 +104,11 @@
           </label>
         </div>
 
+        <label class="check restricted-check">
+          <input type="checkbox" name="exclude_restricted" id="excludeRestricted" checked>
+          只推荐对公众开放的店（排除校园、机关、单位内部食堂）
+        </label>
+
         <div class="actions">
           <button type="submit" class="primary" id="recommendButton">推荐餐厅</button>
           <span id="formStatus" class="status" role="status"></span>
@@ -116,6 +131,6 @@
   </main>
 
   <footer>路线为查询时估时 · 餐厅信息以高德地图返回为准 · 距离优先使用路线距离</footer>
-  <script src="/static/app.js?v=4"></script>
+  <script src="/static/app.js?v=7"></script>
 </body>
 </html>

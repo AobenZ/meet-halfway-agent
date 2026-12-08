@@ -4,10 +4,24 @@ import unittest
 from datetime import datetime
 from unittest.mock import patch
 
-from meet_halfway.agent import apply_intent, intent_from_mapping, parse_edit
+from meet_halfway.agent import (
+    AgentContext,
+    ConversationTurn,
+    PlanSummary,
+    apply_intent,
+    intent_from_mapping,
+    parse_edit,
+)
 from meet_halfway.config import DeepSeekConfig
 from meet_halfway.planning import PlanOptions
 from meet_halfway.service import ComparisonRequest
+
+
+def model_response(content: str | dict) -> io.BytesIO:
+    if not isinstance(content, str):
+        content = json.dumps(content, ensure_ascii=False)
+    payload = {"choices": [{"message": {"content": content}}]}
+    return io.BytesIO(json.dumps(payload).encode("utf-8"))
 
 
 class RuleAgentTests(unittest.TestCase):
@@ -83,6 +97,9 @@ class RuleAgentTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "不支持修改"):
             intent_from_mapping({"unknown": True})
 
+        with self.assertRaisesRegex(ValueError, "否定值"):
+            intent_from_mapping({"dining": "非火锅"})
+
 
 class DeepSeekAgentTests(unittest.TestCase):
     request = ComparisonRequest(
@@ -126,6 +143,107 @@ class DeepSeekAgentTests(unittest.TestCase):
 
         self.assertEqual(intent.source, "rules")
         self.assertEqual(intent.mode_b, "transit")
+        self.assertIsNotNone(intent.fallback_reason)
+        self.assertIn("网络或超时", intent.fallback_reason)
+
+    def test_retries_invalid_json_and_reports_telemetry(self) -> None:
+        responses = [
+            model_response("not json"),
+            model_response({"mode_b": "transit"}),
+        ]
+
+        with patch(
+            "meet_halfway.agent.urlopen",
+            side_effect=responses,
+        ) as mocked:
+            intent = parse_edit(
+                "B 改坐地铁", self.request, self.options, self.config
+            )
+
+        self.assertEqual(intent.source, "deepseek")
+        self.assertEqual(intent.mode_b, "transit")
+        self.assertEqual(intent.attempts, 2)
+        self.assertIsNone(intent.fallback_reason)
+        self.assertEqual(mocked.call_count, 2)
+
+    def test_invalid_output_falls_back_with_a_reason(self) -> None:
+        responses = [
+            model_response("not json"),
+            model_response({"unexpected": True}),
+        ]
+
+        with patch("meet_halfway.agent.urlopen", side_effect=responses):
+            intent = parse_edit(
+                "B 改坐地铁", self.request, self.options, self.config
+            )
+
+        self.assertEqual(intent.source, "rules")
+        self.assertEqual(intent.mode_b, "transit")
+        self.assertIsNotNone(intent.fallback_reason)
+        self.assertIn("模型输出不合法", intent.fallback_reason)
+
+    def test_sends_plan_context_history_and_current_time(self) -> None:
+        context = AgentContext(
+            plans=(
+                PlanSummary(
+                    "plan-1",
+                    "商圈",
+                    "餐厅甲",
+                    "活动甲",
+                    "ok",
+                    1800,
+                    2100,
+                    2100,
+                    300,
+                    135.0,
+                ),
+            ),
+            selected_plan_id="plan-1",
+            recent_turns=(
+                ConversationTurn("预算改成 200", {"budget_yuan": 200}),
+            ),
+            pending_clarification="还想改什么？",
+            current_time=datetime(2026, 12, 8, 10, 0),
+        )
+
+        with patch(
+            "meet_halfway.agent.urlopen",
+            return_value=model_response({"mode_b": "transit"}),
+        ) as mocked:
+            parse_edit(
+                "B 改坐地铁",
+                self.request,
+                self.options,
+                self.config,
+                context=context,
+            )
+
+        request = mocked.call_args.args[0]
+        body = json.loads(request.data.decode("utf-8"))
+        user_content = json.loads(body["messages"][1]["content"])
+        conditions = user_content["当前条件"]
+        self.assertEqual(conditions["当前时间"], "2026-12-08 10:00")
+        self.assertEqual(conditions["当前方案"][0]["plan_id"], "plan-1")
+        self.assertEqual(conditions["已选方案"], "plan-1")
+        self.assertEqual(conditions["最近对话"][0]["用户"], "预算改成 200")
+        self.assertEqual(conditions["待回答的澄清"], "还想改什么？")
+
+    def test_accepts_an_answer_without_changing_conditions(self) -> None:
+        with patch(
+            "meet_halfway.agent.urlopen",
+            return_value=model_response({"answer": "第一家总时间更长。"}),
+        ):
+            intent = parse_edit(
+                "第一家为什么更慢？",
+                self.request,
+                self.options,
+                self.config,
+            )
+
+        self.assertEqual(intent.changes(), {})
+        self.assertEqual(intent.answer, "第一家总时间更长。")
+        self.assertIsNone(intent.clarification)
+        self.assertEqual(intent.source, "deepseek")
 
 
 class ApplyIntentTests(unittest.TestCase):

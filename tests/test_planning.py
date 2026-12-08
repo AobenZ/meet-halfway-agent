@@ -47,8 +47,21 @@ def venue(
     *,
     cost: float | None = 90,
     hours: str | None = "周一至周日 10:00-22:00",
+    accessibility: str = "unknown",
 ) -> Venue:
-    return Venue(name, name, name, 121.47, 31.23, "021", kind, cost, None, hours)
+    return Venue(
+        name,
+        name,
+        name,
+        121.47,
+        31.23,
+        "021",
+        kind,
+        cost,
+        None,
+        hours,
+        accessibility,
+    )
 
 
 class PlanItinerariesTests(unittest.TestCase):
@@ -273,6 +286,30 @@ class PlanItinerariesTests(unittest.TestCase):
         self.assertEqual(plan.total_cost_yuan, 290)
         self.assertEqual(plan.status, "over_budget")
         self.assertIn("超出预算 140 元", "\n".join(plan.issues))
+
+    def test_excludes_venues_that_are_not_open_to_the_public(self) -> None:
+        public_restaurant = venue("公开餐厅", "restaurant", cost=90)
+        restricted_restaurant = venue(
+            "学校食堂",
+            "restaurant",
+            accessibility="restricted",
+        )
+        public_activity = venue("公开活动", "activity", cost=45)
+        restricted_activity = venue(
+            "学校体育馆",
+            "activity",
+            accessibility="restricted",
+        )
+
+        def search(center, kind, keywords):
+            if kind == "restaurant":
+                return VenueSearch((restricted_restaurant, public_restaurant))
+            return VenueSearch((restricted_activity, public_activity))
+
+        plan = self.plan([comparison("商圈")], search=search)[0]
+
+        self.assertEqual(plan.restaurant.name, "公开餐厅")
+        self.assertEqual(plan.activity.name, "公开活动")
 
     def test_excludes_activity_when_no_walking_route_is_available(self) -> None:
         restaurant = venue("餐厅", "restaurant")

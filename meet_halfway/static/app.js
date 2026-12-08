@@ -123,6 +123,7 @@ function buildPayload() {
     max_shops: Number(data.get("max_shops") || 20),
     max_one_way_minutes: numberOrNull("max_one_way_minutes"),
     radius_meters: Number(data.get("radius_meters") || 2000),
+    exclude_restricted: data.get("exclude_restricted") === "on",
   };
 }
 
@@ -132,12 +133,17 @@ function renderSummary(report) {
   const limit = report.max_one_way_seconds == null
     ? "不限单程"
     : `单程上限 ${duration(report.max_one_way_seconds)}`;
+  const excluded = report.excluded_restricted || 0;
+  const excludedText = excluded
+    ? ` · 已排除 ${excluded} 家可能不对外营业的店`
+    : "";
   $("#summary").innerHTML = `
     <b>${esc(travelerA.origin.name)}</b>（${modeLabel(travelerA.mode)}）
     → <b>${esc(travelerB.origin.name)}</b>（${modeLabel(travelerB.mode)}）
     · 已比较 <b>${report.shops.length}</b> 家店
     · ${esc(limit)}
     · 总时间取较长一方
+    ${esc(excludedText)}
     · 查询时间 ${esc(clock(report.queried_at))}
   `;
 }
@@ -229,12 +235,15 @@ function shopCard(shop, index) {
   meta.push(venue.cost_yuan == null ? "人均待确认" : `人均 ${money(venue.cost_yuan)} 元`);
   meta.push(venue.open_hours ? `营业 ${esc(venue.open_hours)}` : "营业时间待确认");
 
+  const accessTag = venue.accessibility === "restricted"
+    ? '<span class="chip chip-warn access-chip">可能不对外</span>'
+    : "";
   const mapUrl = `https://uri.amap.com/marker?position=${venue.longitude},${venue.latitude}&name=${encodeURIComponent(venue.name)}&coordinate=gaode&callnative=0`;
 
   return `<article class="shop-card">
     <div class="shop-rank">${index + 1}</div>
     <div class="shop-main">
-      <div class="shop-title">${esc(venue.name)}</div>
+      <div class="shop-title">${esc(venue.name)} ${accessTag}</div>
       <div class="shop-meta">${meta.join(" · ")}</div>
       <div class="shop-address">${esc(venue.address || "")}</div>
       <a class="shop-link" href="${esc(mapUrl)}" target="_blank" rel="noopener">在高德地图打开</a>
@@ -316,6 +325,101 @@ async function recommend(event) {
     button.disabled = false;
   }
 }
+
+const cityInput = form.elements.namedItem("city");
+const cityStatus = $("#cityStatus");
+let cityManuallyEdited = false;
+let cityDetecting = false;
+
+function readSavedCity() {
+  try {
+    return localStorage.getItem("meetHalfwayCity") || "";
+  } catch (error) {
+    return "";
+  }
+}
+
+function saveCity(city) {
+  try {
+    if (city) localStorage.setItem("meetHalfwayCity", city);
+  } catch (error) {
+    // Ignore storage failures in private browsing.
+  }
+}
+
+const savedCity = readSavedCity();
+if (savedCity) {
+  cityInput.value = savedCity;
+  cityStatus.textContent = `上次选择的城市：${savedCity}`;
+}
+
+function getCurrentPosition() {
+  return new Promise((resolve, reject) => {
+    if (!navigator.geolocation) {
+      reject(new Error("unsupported"));
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(resolve, reject, {
+      enableHighAccuracy: false,
+      timeout: 8000,
+      maximumAge: 10 * 60 * 1000,
+    });
+  });
+}
+
+function applyDetectedCity(data, force) {
+  if (!data || !data.city) return false;
+  if (force || !cityManuallyEdited) {
+    cityInput.value = data.city;
+    saveCity(data.city);
+  }
+  const source = data.source === "coordinates" ? "定位" : "网络位置";
+  cityStatus.textContent = cityManuallyEdited && !force
+    ? `检测到${data.city}，已保留手动输入`
+    : `已根据${source}选择：${data.city}`;
+  return true;
+}
+
+async function detectCity(force = false) {
+  if (cityDetecting) return;
+  cityDetecting = true;
+  cityStatus.textContent = "正在根据定位选择城市…";
+  try {
+    let data = null;
+    try {
+      const position = await getCurrentPosition();
+      const params = new URLSearchParams({
+        longitude: String(position.coords.longitude),
+        latitude: String(position.coords.latitude),
+      });
+      data = await api(`/api/city/detect?${params}`);
+    } catch (error) {
+      data = await api("/api/city/detect");
+    }
+    if (!applyDetectedCity(data, force)) {
+      cityStatus.textContent = "未能确定城市，可手动填写";
+    }
+  } catch (error) {
+    const current = cityInput.value.trim();
+    cityStatus.textContent = current
+      ? `定位失败，沿用当前城市：${current}`
+      : "定位失败，可手动填写城市";
+  } finally {
+    cityDetecting = false;
+  }
+}
+
+cityInput.addEventListener("input", () => {
+  cityManuallyEdited = true;
+  saveCity(cityInput.value.trim());
+});
+
+$("#detectCityButton").addEventListener("click", () => {
+  cityManuallyEdited = false;
+  detectCity(true);
+});
+
+detectCity(false);
 
 function setupSuggestions(input, panel) {
   const cityInput = form.elements.namedItem("city");

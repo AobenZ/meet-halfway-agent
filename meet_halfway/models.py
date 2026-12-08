@@ -2,6 +2,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
 
+from .accessibility import Accessibility
+
 
 TravelMode = Literal["transit", "driving", "taxi", "walking", "bicycling"]
 VenueKind = Literal["restaurant", "activity"]
@@ -34,6 +36,14 @@ class PlaceSuggestion:
     longitude: float
     latitude: float
     typecode: str
+
+
+@dataclass(frozen=True)
+class CityInfo:
+    city: str
+    province: str
+    adcode: str | None = None
+    citycode: str | None = None
 
 
 @dataclass(frozen=True)
@@ -82,6 +92,7 @@ class Venue:
     cost_yuan: float | None = None
     rating: float | None = None
     open_hours: str | None = None
+    accessibility: Accessibility = "unknown"
 
     def as_place(self) -> Place:
         return Place(self.name, self.address, self.longitude, self.latitude, self.city_code)
@@ -140,3 +151,4 @@ class RecommendationReport:
     shops: list[ShopRecommendation]
     warnings: list[str]
     search_centers: list[Place]
+    excluded_restricted: int = 0

@@ -13,11 +13,13 @@ class FakeMaps:
         per_center: int = 1,
         fail_search: bool = False,
         no_route: bool = False,
+        restricted: bool = False,
     ) -> None:
         self.shared = shared
         self.per_center = per_center
         self.fail_search = fail_search
         self.no_route = no_route
+        self.restricted = restricted
         self.places = {
             "起点 A": Place("起点 A", "地址 A", 121.10, 31.10, "021"),
             "起点 B": Place("起点 B", "地址 B", 121.20, 31.10, "021"),
@@ -69,6 +71,22 @@ class FakeMaps:
                     60,
                     4.2,
                     "周一至周日 10:00-22:00",
+                )
+            )
+        if self.restricted:
+            venues.append(
+                Venue(
+                    "RESTRICTED",
+                    "学校食堂",
+                    "校园内",
+                    center.longitude,
+                    center.latitude,
+                    "021",
+                    "restaurant",
+                    30,
+                    4.0,
+                    "周一至周日 10:00-22:00",
+                    "restricted",
                 )
             )
         return venues
@@ -140,6 +158,28 @@ class RecommendRestaurantsTests(unittest.TestCase):
             shop.venue.poi_id.split("-")[1] for shop in report.shops
         }
         self.assertEqual(len(center_keys), 5)
+
+    def test_excludes_restricted_venues_by_default(self) -> None:
+        report = recommend_restaurants(
+            FakeMaps(restricted=True),
+            self.request(),
+        )
+
+        self.assertGreaterEqual(report.excluded_restricted, 1)
+        self.assertTrue(
+            all(shop.venue.name != "学校食堂" for shop in report.shops)
+        )
+
+    def test_can_include_restricted_venues_when_requested(self) -> None:
+        report = recommend_restaurants(
+            FakeMaps(restricted=True),
+            self.request(exclude_restricted=False),
+        )
+
+        self.assertTrue(
+            any(shop.venue.name == "学校食堂" for shop in report.shops)
+        )
+        self.assertEqual(report.excluded_restricted, 0)
 
     def test_search_failure_returns_a_warning(self) -> None:
         report = recommend_restaurants(FakeMaps(fail_search=True), self.request())

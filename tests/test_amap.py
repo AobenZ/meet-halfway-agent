@@ -9,6 +9,24 @@ from meet_halfway.amap import AmapClient, AmapServiceError, PlaceResolutionError
 from meet_halfway.models import Place
 
 
+class ImageResponse(io.BytesIO):
+    class Headers:
+        @staticmethod
+        def get_content_type() -> str:
+            return "image/png"
+
+    headers = Headers()
+
+
+class JsonResponse(io.BytesIO):
+    class Headers:
+        @staticmethod
+        def get_content_type() -> str:
+            return "application/json"
+
+    headers = Headers()
+
+
 class AmapClientTests(unittest.TestCase):
     api_key = "unit-test+fake/key"
 
@@ -294,6 +312,71 @@ class AmapClientTests(unittest.TestCase):
             citylimit="true",
             datatype="poi",
         )
+
+    def test_reverse_geocodes_coordinates_to_a_city(self) -> None:
+        self.respond({
+            "status": "1",
+            "regeocode": {
+                "addressComponent": {
+                    "province": "上海市",
+                    "city": [],
+                    "adcode": "310101",
+                    "citycode": "021",
+                },
+            },
+        })
+
+        info = self.client.reverse_geocode(121.4756, 31.2321)
+
+        self.assertEqual(info.city, "上海")
+        self.assertEqual(info.province, "上海市")
+        self.assertEqual(info.citycode, "021")
+        self.assert_last_request(
+            "/v3/geocode/regeo",
+            location="121.475600,31.232100",
+            extensions="base",
+        )
+
+    def test_ip_location_returns_a_city(self) -> None:
+        self.respond({
+            "status": "1",
+            "province": "北京市",
+            "city": "北京市",
+            "adcode": "110000",
+            "citycode": "010",
+        })
+
+        info = self.client.ip_city()
+
+        self.assertEqual(info.city, "北京")
+        self.assertEqual(info.province, "北京市")
+        self.assert_last_request("/v3/ip")
+
+    def test_builds_static_map_request_and_returns_image_bytes(self) -> None:
+        self.url_open.return_value = ImageResponse(b"\x89PNG\r\n\x1a\n")
+        markers = "mid,0x2F6FB0,A:121.541530,31.221045"
+
+        image = self.client.static_map(markers, size="600*400")
+
+        self.assertEqual(image, b"\x89PNG\r\n\x1a\n")
+        request = self.url_open.call_args
+        url = urlsplit(request.args[0])
+        self.assertEqual(url.path, "/v3/staticmap")
+        params = parse_qs(url.query)
+        self.assertEqual(params["markers"], [markers])
+        self.assertEqual(params["size"], ["600*400"])
+        self.assertEqual(params["scale"], ["2"])
+        self.assertEqual(params["key"], [self.api_key])
+        self.assertEqual(request.kwargs, {"timeout": 2})
+
+    def test_static_map_surfaces_provider_errors(self) -> None:
+        payload = {"status": "0", "infocode": "10001", "info": self.api_key}
+        self.url_open.return_value = JsonResponse(
+            json.dumps(payload).encode("utf-8")
+        )
+
+        with self.assertRaisesRegex(AmapServiceError, "鉴权失败"):
+            self.client.static_map("mid,0x2F6FB0,A:121.5,31.2")
 
     def test_routes_extended_transport_modes(self) -> None:
         coordinates = {

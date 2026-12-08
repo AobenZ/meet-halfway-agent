@@ -121,7 +121,11 @@ def _plan_area(
     restaurant_result = search_venues(area_place, "restaurant", options.dining)
     if restaurant_result.error:
         pending.append(f"餐厅搜索暂不可用：{restaurant_result.error}")
-    restaurants = list(restaurant_result.venues)[:RESTAURANT_CANDIDATES]
+    restaurants = [
+        venue
+        for venue in restaurant_result.venues
+        if venue.accessibility != "restricted"
+    ][:RESTAURANT_CANDIDATES]
     if not restaurants and not restaurant_result.error:
         pending.append("未找到符合偏好的餐厅，用餐安排待确认。")
 
@@ -160,7 +164,11 @@ def _plan_area(
         activity_result = search_venues(restaurant.as_place(), "activity", options.activity)
         if activity_result.error:
             pending.append(f"活动搜索暂不可用：{activity_result.error}")
-        activities = list(activity_result.venues)[:ACTIVITY_CANDIDATES]
+        activities = [
+            venue
+            for venue in activity_result.venues
+            if venue.accessibility != "restricted"
+        ][:ACTIVITY_CANDIDATES]
         if not activities and not activity_result.error:
             pending.append("未找到符合偏好的活动，饭后安排待确认。")
         if activities:

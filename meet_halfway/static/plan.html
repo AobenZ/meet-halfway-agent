@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>会合点 · 完整方案</title>
+  <link rel="stylesheet" href="/static/style.css?v=9">
+  <link rel="stylesheet" href="/static/plan.css?v=2">
+</head>
+<body class="plan-page">
+  <header class="hero plan-hero">
+    <div>
+      <p class="eyebrow">MEET HALFWAY</p>
+      <h1>会合点</h1>
+      <p class="subtitle">比较会合点，安排一顿饭和一项活动。</p>
+    </div>
+    <div class="hero-side">
+      <nav class="page-nav" aria-label="页面切换">
+        <a class="nav-link active" href="/">完整方案</a>
+        <a class="nav-link" href="/recommend">店铺推荐</a>
+      </nav>
+      <span id="versionBadge" class="badge hidden"></span>
+    </div>
+  </header>
+
+  <main class="plan-main">
+    <section class="panel form-panel">
+      <div class="section-head">
+        <h2>规划条件</h2>
+        <span class="muted">路线为查询时估时</span>
+      </div>
+      <form id="planForm">
+        <div class="grid three">
+          <label>城市
+            <div class="city-row">
+              <input name="city" id="cityInput" value="上海" autocomplete="off" required>
+              <button type="button" id="detectCityButton" class="ghost small">定位</button>
+            </div>
+            <span id="cityStatus" class="field-hint">正在尝试根据定位选择城市…</span>
+          </label>
+          <label>见面时间
+            <input type="datetime-local" name="meet_time" id="meetTime" required>
+          </label>
+          <label>你提议的地点
+            <div class="suggest-wrap">
+              <input name="preferred" id="preferred" placeholder="例如 人民广场" autocomplete="off">
+              <div class="suggestions hidden" id="preferredSuggestions" role="listbox"></div>
+            </div>
+            <span class="field-hint">输入后会从地图联想地点</span>
+          </label>
+        </div>
+
+        <div class="grid two">
+          <fieldset class="traveler">
+            <legend>A 的位置</legend>
+            <label>出发地点
+              <div class="suggest-wrap">
+                <input name="origin_a" id="originA" placeholder="输入地点，选择地图建议" autocomplete="off" required>
+                <div class="suggestions hidden" id="originASuggestions" role="listbox"></div>
+              </div>
+              <span class="field-hint">输入后会从地图联想地点</span>
+            </label>
+            <label>交通方式
+              <select name="mode_a">
+                <option value="transit">公共交通（公交/地铁）</option>
+                <option value="driving">驾车</option>
+                <option value="taxi">打车（按驾车估时）</option>
+                <option value="bicycling">骑行</option>
+                <option value="walking">步行</option>
+              </select>
+            </label>
+          </fieldset>
+          <fieldset class="traveler">
+            <legend>B 的位置</legend>
+            <label>出发地点
+              <div class="suggest-wrap">
+                <input name="origin_b" id="originB" placeholder="输入地点，选择地图建议" autocomplete="off" required>
+                <div class="suggestions hidden" id="originBSuggestions" role="listbox"></div>
+              </div>
+              <span class="field-hint">输入后会从地图联想地点</span>
+            </label>
+            <label>交通方式
+              <select name="mode_b">
+                <option value="transit">公共交通（公交/地铁）</option>
+                <option value="driving" selected>驾车</option>
+                <option value="taxi">打车（按驾车估时）</option>
+                <option value="bicycling">骑行</option>
+                <option value="walking">步行</option>
+              </select>
+            </label>
+          </fieldset>
+        </div>
+
+        <div class="grid two">
+          <label>其他候选会合点（一行一个）
+            <textarea name="candidates" id="candidates" rows="3" placeholder="人民广场&#10;徐家汇"></textarea>
+          </label>
+          <div class="stack">
+            <label class="check">
+              <input type="checkbox" name="fixed" id="fixed"> 固定在你提议的地点会合
+            </label>
+            <p class="field-hint">你提议的地点会单独标记为「你提议的地点」，并与其他候选一起比较。</p>
+          </div>
+        </div>
+
+        <div class="grid four">
+          <label>餐饮偏好
+            <input name="dining" placeholder="火锅">
+          </label>
+          <label>饭后活动
+            <input name="activity" placeholder="桌游">
+          </label>
+          <label>每人预算（元）
+            <input name="budget_yuan" type="number" min="0" step="1" placeholder="150">
+          </label>
+          <label>单程上限（分钟）
+            <input name="max_one_way_minutes" type="number" min="0" step="1" placeholder="40">
+          </label>
+        </div>
+
+        <div class="actions">
+          <button type="submit" class="primary" id="planButton">生成方案</button>
+          <span id="formStatus" class="status" role="status"></span>
+        </div>
+      </form>
+    </section>
+
+    <section id="results" class="hidden">
+      <div class="plan-layout">
+        <div class="plan-column">
+          <div class="section-head">
+            <h2>方案卡</h2>
+            <span id="planCount" class="muted"></span>
+          </div>
+          <div id="plans" class="plan-list"></div>
+
+          <form id="editForm" class="panel edit-panel hidden">
+            <label>继续调整
+              <input name="instruction" id="editInstruction" placeholder="例如：B 改坐地铁，预算改成 200 元">
+            </label>
+            <div class="actions">
+              <button type="submit" class="primary" id="editButton">重新规划</button>
+              <span id="editStatus" class="status" role="status"></span>
+            </div>
+            <div id="editResult" class="edit-result hidden"></div>
+          </form>
+        </div>
+
+        <aside class="map-column">
+          <div class="panel map-panel">
+            <div class="section-head">
+              <h2>地图</h2>
+              <span class="muted">点选方案查看位置</span>
+            </div>
+            <div class="map-frame">
+              <img id="mapImage" alt="方案会合点地图">
+              <div id="mapFallback" class="map-fallback hidden">
+                地图暂不可用，可在方案卡中打开高德地图链接。
+              </div>
+            </div>
+            <div class="map-legend" aria-label="地图图例">
+              <span><i class="legend-dot blue"></i>A</span>
+              <span><i class="legend-dot orange"></i>B</span>
+              <span><i class="legend-dot green"></i>方案</span>
+              <span><i class="legend-dot warm"></i>你提议</span>
+              <span><i class="legend-dot brown"></i>餐厅</span>
+              <span><i class="legend-dot purple"></i>活动</span>
+            </div>
+            <p class="map-caption muted">蓝色和橙色是双方起点，绿色数字是方案会合点；选中方案后补充餐厅和活动位置。</p>
+          </div>
+        </aside>
+      </div>
+    </section>
+  </main>
+
+  <footer>路线为查询时估时 · 餐厅与活动信息以高德地图返回为准</footer>
+  <script src="/static/plan.js?v=1"></script>
+</body>
+</html>

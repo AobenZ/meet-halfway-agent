@@ -35,6 +35,7 @@ class RecommendationRequest:
     max_shops: int = DEFAULT_MAX_SHOPS
     max_one_way_seconds: int | None = None
     radius_meters: int = DEFAULT_SEARCH_RADIUS
+    exclude_restricted: bool = True
 
 
 def recommend_restaurants(
@@ -60,6 +61,8 @@ def recommend_restaurants(
     warnings: list[str] = []
     buckets: list[list[Venue]] = []
     seen: set[str] = set()
+    excluded_ids: set[str] = set()
+    excluded_restricted = 0
     for center in centers:
         bucket: list[Venue] = []
         try:
@@ -74,6 +77,11 @@ def recommend_restaurants(
             warnings.append(f"{center.name} 餐厅搜索失败：{error}")
             venues = []
         for venue in venues:
+            if request.exclude_restricted and venue.accessibility == "restricted":
+                if venue.poi_id not in excluded_ids:
+                    excluded_ids.add(venue.poi_id)
+                    excluded_restricted += 1
+                continue
             if venue.poi_id in seen:
                 continue
             seen.add(venue.poi_id)
@@ -93,6 +101,7 @@ def recommend_restaurants(
             shops=[],
             warnings=warnings,
             search_centers=centers,
+            excluded_restricted=excluded_restricted,
         )
 
     comparisons = compare_candidates(
@@ -139,6 +148,7 @@ def recommend_restaurants(
         shops=shops,
         warnings=warnings,
         search_centers=centers,
+        excluded_restricted=excluded_restricted,
     )
 
 

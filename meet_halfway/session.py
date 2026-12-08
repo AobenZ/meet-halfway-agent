@@ -7,8 +7,10 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
+from .agent import ConversationTurn
 from .amap import MapsClient
 from .models import (
+    CityInfo,
     Place,
     PlaceSuggestion,
     RouteEstimate,
@@ -70,6 +72,15 @@ class CachingMaps:
         self, query: str, city: str, *, limit: int = 8
     ) -> list[PlaceSuggestion]:
         return self._client.suggest_places(query, city, limit=limit)
+
+    def reverse_geocode(self, longitude: float, latitude: float) -> CityInfo:
+        return self._client.reverse_geocode(longitude, latitude)
+
+    def ip_city(self) -> CityInfo:
+        return self._client.ip_city()
+
+    def static_map(self, markers: str, *, size: str = "900*900") -> bytes:
+        return self._client.static_map(markers, size=size)
 
     def route(
         self, origin: Place, destination: Place, mode: TravelMode
@@ -144,6 +155,8 @@ class PlanSession:
     report: PlanReport | None = None
     selected_plan_id: str | None = None
     last_query_stats: dict[str, dict[str, int]] = field(default_factory=dict)
+    turns: list[ConversationTurn] = field(default_factory=list)
+    pending_clarification: str | None = None
     created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     updated_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     lock: threading.Lock = field(
@@ -152,6 +165,11 @@ class PlanSession:
 
     def touch(self) -> None:
         self.updated_at = datetime.now(timezone.utc)
+
+    def record_turn(self, turn: ConversationTurn, *, limit: int = 8) -> None:
+        self.turns.append(turn)
+        if len(self.turns) > limit:
+            del self.turns[:-limit]
 
 
 class SessionStore:

@@ -9,7 +9,9 @@ from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import urlopen
 
+from .accessibility import classify_accessibility
 from .models import (
+    CityInfo,
     Place,
     PlaceSuggestion,
     RouteEstimate,
@@ -45,6 +47,12 @@ class MapsClient(Protocol):
     def suggest_places(
         self, query: str, city: str, *, limit: int = 8
     ) -> list[PlaceSuggestion]: ...
+
+    def reverse_geocode(self, longitude: float, latitude: float) -> CityInfo: ...
+
+    def ip_city(self) -> CityInfo: ...
+
+    def static_map(self, markers: str, *, size: str = "900*900") -> bytes: ...
 
     def route(
         self, origin: Place, destination: Place, mode: TravelMode
@@ -158,6 +166,88 @@ class AmapClient:
             if len(suggestions) >= limit:
                 break
         return suggestions
+
+    def reverse_geocode(self, longitude: float, latitude: float) -> CityInfo:
+        location = _format_location(longitude, latitude)
+        payload = self._get_json(
+            "/v3/geocode/regeo",
+            {"location": location, "extensions": "base"},
+        )
+        if str(payload.get("status")) != "1":
+            raise _service_error(payload)
+
+        regeocode = payload.get("regeocode")
+        if not isinstance(regeocode, dict):
+            raise AmapServiceError("高德返回的逆地理编码结果格式异常。")
+        component = regeocode.get("addressComponent")
+        if not isinstance(component, dict):
+            raise AmapServiceError("高德返回的逆地理编码结果缺少行政区信息。")
+
+        city = _text(component.get("city")) or _text(component.get("province"))
+        if not city:
+            raise AmapServiceError("高德未能根据坐标确定城市。")
+        return CityInfo(
+            city=_short_city(city),
+            province=_text(component.get("province")),
+            adcode=_text(component.get("adcode")) or None,
+            citycode=_text(component.get("citycode")) or None,
+        )
+
+    def ip_city(self) -> CityInfo:
+        payload = self._get_json("/v3/ip", {})
+        if str(payload.get("status")) != "1":
+            raise _service_error(payload)
+
+        city = _text(payload.get("city")) or _text(payload.get("province"))
+        if not city:
+            raise AmapServiceError("高德未能根据网络位置确定城市。")
+        return CityInfo(
+            city=_short_city(city),
+            province=_text(payload.get("province")),
+            adcode=_text(payload.get("adcode")) or None,
+            citycode=_text(payload.get("citycode")) or None,
+        )
+
+    def static_map(self, markers: str, *, size: str = "900*900") -> bytes:
+        if not markers.strip():
+            raise ValueError("静态地图至少需要一个标记点。")
+        if not re.fullmatch(r"\d{2,4}\*\d{2,4}", size):
+            raise ValueError("静态地图尺寸格式应为 宽*高。")
+
+        query = urlencode(
+            {
+                "markers": markers,
+                "size": size,
+                "scale": "2",
+                "key": self._api_key,
+            }
+        )
+        try:
+            with urlopen(
+                f"{_BASE_URL}/v3/staticmap?{query}", timeout=self._timeout
+            ) as response:
+                content_type = response.headers.get_content_type()
+                body = response.read()
+        except HTTPError as error:
+            status = error.code
+            error.close()
+            raise AmapServiceError(
+                f"高德静态地图请求失败（状态码 {status}）。"
+            ) from None
+        except (OSError, HTTPException):
+            raise AmapServiceError("高德静态地图连接失败或超时，请检查网络后重试。") from None
+
+        if not body:
+            raise AmapServiceError("高德静态地图返回为空。")
+        if not content_type.startswith("image/"):
+            try:
+                payload = json.loads(body)
+            except ValueError:
+                raise AmapServiceError("高德静态地图返回了无法读取的响应。") from None
+            if isinstance(payload, dict):
+                raise _service_error(payload)
+            raise AmapServiceError("高德静态地图返回了无法读取的响应。")
+        return body
 
     def route(self, origin: Place, destination: Place, mode: TravelMode) -> RouteEstimate:
         if mode not in {"transit", "driving", "taxi", "walking", "bicycling"}:
@@ -326,6 +416,18 @@ def _coordinates(place: Place) -> str:
     return f"{place.longitude:.6f},{place.latitude:.6f}"
 
 
+def _format_location(longitude: float, latitude: float) -> str:
+    if not -180 <= longitude <= 180 or not -90 <= latitude <= 90:
+        raise ValueError("坐标超出有效范围。")
+    return f"{longitude:.6f},{latitude:.6f}"
+
+
+def _short_city(city: str) -> str:
+    if city.endswith("市") and len(city) > 1:
+        return city[:-1]
+    return city
+
+
 def _duration(item: object, *, allow_plain: bool = False) -> int | None:
     cost = item.get("cost") if isinstance(item, dict) else None
     value = cost.get("duration") if isinstance(cost, dict) else None
@@ -401,10 +503,11 @@ def _venue(item: dict, city_code: str, kind: VenueKind) -> Venue | None:
     rating = _number(business.get("rating"))
     if rating is None:
         rating = _number(biz_ext.get("rating"))
+    address = _text(item.get("address")) or name
     return Venue(
         poi_id=_text(item.get("id")) or f"{name}@{longitude:.6f},{latitude:.6f}",
         name=name,
-        address=_text(item.get("address")) or name,
+        address=address,
         longitude=longitude,
         latitude=latitude,
         city_code=city_code,
@@ -412,6 +515,7 @@ def _venue(item: dict, city_code: str, kind: VenueKind) -> Venue | None:
         cost_yuan=cost_yuan,
         rating=rating,
         open_hours=_text(business.get("opentime_week")) or _text(business.get("opentime_today")) or None,
+        accessibility=classify_accessibility(name, address),
     )
 
 

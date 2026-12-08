@@ -1,10 +1,14 @@
+import io
+import json
 import unittest
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
 from meet_halfway.amap import PlaceResolutionError
+from meet_halfway.config import DeepSeekConfig
 from meet_halfway.models import (
+    CityInfo,
     Place,
     PlaceSuggestion,
     RouteEstimate,
@@ -28,6 +32,7 @@ class FakeMaps:
         self.activity_cost = activity_cost
         self.hours = hours
         self.no_route = no_route
+        self.last_markers = ""
         self.places = {
             "起点 A": Place("起点 A", "地址 A", 121.10, 31.10, "021"),
             "起点 B": Place("起点 B", "地址 B", 121.20, 31.20, "021"),
@@ -52,6 +57,16 @@ class FakeMaps:
                 "poi-2", f"{query} 备选", "上海市", "地址二", 121.20, 31.20, "050000"
             ),
         ][:limit]
+
+    def reverse_geocode(self, longitude: float, latitude: float) -> CityInfo:
+        return CityInfo("上海", "上海市", "310000", "021")
+
+    def ip_city(self) -> CityInfo:
+        return CityInfo("北京", "北京市", "110000", "010")
+
+    def static_map(self, markers: str, *, size: str = "900*900") -> bytes:
+        self.last_markers = markers
+        return b"\x89PNG\r\n\x1a\n"
 
     def route(
         self, origin: Place, destination: Place, mode: TravelMode
@@ -161,6 +176,10 @@ class WebApiTests(unittest.TestCase):
         self.assertEqual(data["request"]["mode_b"], "transit")
         self.assertEqual(data["applied_changes"], {"mode_b": "transit"})
         self.assertEqual(data["agent_source"], "rules")
+        self.assertEqual(data["agent_meta"]["source"], "rules")
+        self.assertEqual(data["agent_meta"]["attempts"], 0)
+        self.assertIn("未配置 DeepSeek", data["agent_meta"]["fallback_reason"])
+        self.assertGreaterEqual(data["agent_meta"]["plans_in_context"], 1)
         stats = data["query_stats"]
         self.assertGreaterEqual(stats["route"]["hits"], 2)
         self.assertGreaterEqual(stats["route"]["misses"], 1)
@@ -171,6 +190,8 @@ class WebApiTests(unittest.TestCase):
         fetched = self.client.get(f"/api/plans/{created['session_id']}").json()
         self.assertEqual(fetched["version"], 2)
         self.assertEqual(fetched["request"]["mode_b"], "transit")
+        self.assertEqual(fetched["conversation"][0]["instruction"], "B 改坐地铁")
+        self.assertEqual(fetched["conversation"][0]["changes"], {"mode_b": "transit"})
 
     def test_structured_edit_and_stale_version(self) -> None:
         created = self.create()
@@ -186,6 +207,8 @@ class WebApiTests(unittest.TestCase):
         self.assertEqual(data["version"], 2)
         self.assertEqual(data["applied_changes"], {"budget_yuan": 200})
         self.assertEqual(data["agent_source"], "structured")
+        self.assertEqual(data["agent_meta"]["source"], "structured")
+        self.assertEqual(data["agent_meta"]["attempts"], 0)
 
         stale = self.client.post(
             edit_url,
@@ -207,6 +230,50 @@ class WebApiTests(unittest.TestCase):
         self.assertEqual(data["version"], 1)
         self.assertEqual(data["applied_changes"], {})
         self.assertIn("没有识别到", data["clarification"])
+
+    def test_agent_answer_uses_plan_context(self) -> None:
+        config = DeepSeekConfig(
+            "sk-test", "https://api.deepseek.com", "deepseek-chat"
+        )
+        app = create_app(
+            maps_factory=lambda: self.maps,
+            deepseek_factory=lambda: config,
+        )
+        client = TestClient(app)
+        created = self.create(client)
+        model_payload = {
+            "choices": [{
+                "message": {
+                    "content": json.dumps(
+                        {"answer": "第二家人均更高。"},
+                        ensure_ascii=False,
+                    ),
+                },
+            }],
+        }
+
+        with patch(
+            "meet_halfway.agent.urlopen",
+            return_value=io.BytesIO(
+                json.dumps(model_payload).encode("utf-8")
+            ),
+        ):
+            response = client.post(
+                f"/api/plans/{created['session_id']}/edits",
+                json={"version": 1, "instruction": "第二家为什么更贵？"},
+            )
+
+        self.assertEqual(response.status_code, 200, response.text)
+        data = response.json()
+        self.assertEqual(data["answer"], "第二家人均更高。")
+        self.assertEqual(data["applied_changes"], {})
+        self.assertEqual(data["version"], 1)
+        self.assertEqual(data["agent_meta"]["source"], "deepseek")
+        self.assertEqual(data["agent_meta"]["model"], "deepseek-chat")
+        self.assertGreaterEqual(data["agent_meta"]["plans_in_context"], 1)
+        self.assertEqual(
+            data["conversation"][0]["instruction"], "第二家为什么更贵？"
+        )
 
     def test_selects_a_plan_and_requires_confirmation_for_pending(self) -> None:
         created = self.create()
@@ -288,6 +355,7 @@ class WebApiTests(unittest.TestCase):
         data = response.json()
         self.assertEqual(len(data["search_centers"]), 5)
         self.assertTrue(data["shops"])
+        self.assertEqual(data["excluded_restricted"], 0)
         shop = data["shops"][0]
         self.assertEqual(shop["venue"]["name"], "测试餐厅")
         self.assertEqual(shop["status"], "eligible")
@@ -310,6 +378,30 @@ class WebApiTests(unittest.TestCase):
         self.assertEqual(suggestions[0]["district"], "上海市")
         self.assertEqual(suggestions[0]["longitude"], 121.10)
 
+    def test_city_detection_uses_coordinates_then_ip(self) -> None:
+        response = self.client.get(
+            "/api/city/detect",
+            params={"longitude": 121.47, "latitude": 31.23},
+        )
+
+        self.assertEqual(response.status_code, 200, response.text)
+        data = response.json()
+        self.assertEqual(data["city"], "上海")
+        self.assertEqual(data["source"], "coordinates")
+        self.assertEqual(data["citycode"], "021")
+
+        fallback = self.client.get("/api/city/detect")
+
+        self.assertEqual(fallback.status_code, 200, fallback.text)
+        self.assertEqual(fallback.json()["city"], "北京")
+        self.assertEqual(fallback.json()["source"], "ip")
+
+        invalid = self.client.get(
+            "/api/city/detect",
+            params={"longitude": 121.47},
+        )
+        self.assertEqual(invalid.status_code, 400)
+
     def test_accepts_extended_transport_modes(self) -> None:
         response = self.client.post(
             "/api/recommendations",
@@ -329,14 +421,40 @@ class WebApiTests(unittest.TestCase):
         self.assertEqual(data["traveler_b"]["mode"], "bicycling")
         self.assertTrue(data["shops"])
 
-    def test_serves_the_page_health_and_place_resolution(self) -> None:
-        page = self.client.get("/")
+    def test_plan_map_returns_png(self) -> None:
+        created = self.create()
+        plan_id = created["plans"][0]["plan_id"]
+
+        response = self.client.get(
+            f"/api/plans/{created['session_id']}/map",
+            params={"plan_id": plan_id},
+        )
+
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertTrue(response.headers["content-type"].startswith("image/png"))
+        self.assertTrue(response.content.startswith(b"\x89PNG"))
+        self.assertIn("A:", self.maps.last_markers)
+        self.assertIn("B:", self.maps.last_markers)
+        self.assertIn("玩", self.maps.last_markers)
+
+    def test_serves_both_pages_health_and_place_resolution(self) -> None:
+        plan_page = self.client.get("/")
+        self.assertEqual(plan_page.status_code, 200)
+        self.assertIn("方案卡", plan_page.text)
+        self.assertIn("地图", plan_page.text)
+        self.assertIn("你提议的地点", plan_page.text)
+        self.assertIn("plan.js", plan_page.text)
+
+        page = self.client.get("/recommend")
         self.assertEqual(page.status_code, 200)
         self.assertIn("会合点", page.text)
         self.assertIn("推荐餐厅", page.text)
         self.assertIn("A 的位置", page.text)
         self.assertIn("输入后会从地图联想地点", page.text)
+        self.assertIn("定位", page.text)
+        self.assertIn("cityStatus", page.text)
         self.assertIn("骑行", page.text)
+        self.assertIn("只推荐对公众开放的店", page.text)
         self.assertNotIn("生成方案", page.text)
 
         self.assertEqual(self.client.get("/healthz").json(), {"status": "ok"})

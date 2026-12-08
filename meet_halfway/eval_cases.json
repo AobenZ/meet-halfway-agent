@@ -1,0 +1,134 @@
+[
+  {
+    "instruction": "B 改坐地铁",
+    "expected": {"mode_b": "transit"}
+  },
+  {
+    "instruction": "A 改驾车",
+    "expected": {"mode_a": "driving"}
+  },
+  {
+    "instruction": "B 改骑行",
+    "expected": {"mode_b": "bicycling"}
+  },
+  {
+    "instruction": "A 改步行",
+    "expected": {"mode_a": "walking"}
+  },
+  {
+    "instruction": "A 打车",
+    "expected": {"mode_a": "taxi"}
+  },
+  {
+    "instruction": "预算改成 200 元",
+    "expected": {"budget_yuan": 200}
+  },
+  {
+    "instruction": "人均预算 150.5",
+    "expected": {"budget_yuan": 150.5}
+  },
+  {
+    "instruction": "双方单程上限改成 30 分钟",
+    "expected": {"max_one_way_minutes": 30}
+  },
+  {
+    "instruction": "单程 45 分钟以内",
+    "expected": {"max_one_way_minutes": 45}
+  },
+  {
+    "instruction": "想吃火锅",
+    "expected": {"dining": "火锅"}
+  },
+  {
+    "instruction": "换成日料",
+    "expected": {"dining": "日料"}
+  },
+  {
+    "instruction": "想喝咖啡",
+    "expected": {"dining": "咖啡"}
+  },
+  {
+    "instruction": "不吃火锅了，想吃日料",
+    "expected": {"dining": "日料"}
+  },
+  {
+    "instruction": "吃完想玩桌游",
+    "expected": {"activity": "桌游"}
+  },
+  {
+    "instruction": "饭后去室内活动",
+    "expected": {"activity": "室内"}
+  },
+  {
+    "instruction": "想看电影",
+    "expected": {"activity": "电影"}
+  },
+  {
+    "instruction": "改到 2026-12-19 19:00",
+    "expected": {"meet_time": "2026-12-19 19:00"}
+  },
+  {
+    "instruction": "B 改坐地铁，预算改成 200 元，吃完想玩桌游",
+    "expected": {"mode_b": "transit", "budget_yuan": 200, "activity": "桌游"}
+  },
+  {
+    "instruction": "A 改开车，单程上限改成 30 分钟",
+    "expected": {"mode_a": "driving", "max_one_way_minutes": 30}
+  },
+  {
+    "instruction": "不吃火锅，想玩桌游",
+    "expected": {"activity": "桌游"}
+  },
+  {
+    "instruction": "预算改成 300，单程上限 40 分钟",
+    "expected": {"budget_yuan": 300, "max_one_way_minutes": 40}
+  },
+  {
+    "instruction": "改到 2026-12-20 18:30 吃日料",
+    "expected": {"meet_time": "2026-12-20 18:30", "dining": "日料"}
+  },
+  {
+    "instruction": "想吃海鲜，饭后逛公园",
+    "expected": {"dining": "海鲜", "activity": "公园"}
+  },
+  {
+    "instruction": "B 改公交，A 改打车",
+    "expected": {"mode_b": "transit", "mode_a": "taxi"}
+  },
+  {
+    "instruction": "今天天气不错",
+    "expected": {},
+    "expect_clarification": true
+  },
+  {
+    "instruction": "随便看看",
+    "expected": {},
+    "expect_clarification": true
+  },
+  {
+    "instruction": "帮我安排一下",
+    "expected": {},
+    "expect_clarification": true
+  },
+  {
+    "instruction": "不想吃火锅",
+    "expected": {},
+    "expect_clarification": true
+  },
+  {
+    "instruction": "预算改成两百",
+    "expected": {"budget_yuan": 200},
+    "llm_only": true
+  },
+  {
+    "instruction": "改到本周六 18:30",
+    "expected": {"meet_time": "2026-12-12 18:30"},
+    "llm_only": true
+  },
+  {
+    "instruction": "第二家为什么比第一家贵？",
+    "expected": {},
+    "expect_answer": true,
+    "llm_only": true
+  }
+]

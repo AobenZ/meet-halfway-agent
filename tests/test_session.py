@@ -1,6 +1,7 @@
 import unittest
 from datetime import datetime
 
+from meet_halfway.agent import ConversationTurn
 from meet_halfway.models import Place, RouteEstimate, TravelMode, Venue, VenueKind
 from meet_halfway.planning import PlanOptions
 from meet_halfway.service import ComparisonRequest
@@ -151,6 +152,21 @@ class SessionStoreTests(unittest.TestCase):
         session = store.create(self.request, self.options, self.maps)
 
         self.assertIsNone(store.get(session.session_id))
+
+    def test_records_recent_turns_with_a_limit(self) -> None:
+        store = SessionStore(ttl_seconds=60)
+        session = store.create(self.request, self.options, self.maps)
+
+        for index in range(10):
+            session.record_turn(
+                ConversationTurn(f"t{index}", {"budget_yuan": index}),
+                limit=8,
+            )
+
+        self.assertEqual(
+            [turn.instruction for turn in session.turns],
+            [f"t{index}" for index in range(2, 10)],
+        )
 
 
 if __name__ == "__main__":
